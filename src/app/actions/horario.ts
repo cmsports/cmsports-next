@@ -19,6 +19,15 @@ async function requireStaff() {
   return { error: null, supabase: supabase as any, clubId }
 }
 
+/**
+ * Buin tiene dos sedes y a veces se cancela solo una (el recinto ocupado en
+ * Paine, en Buin se entrena igual). Sin sede = todas.
+ */
+type SedeSuspension = 'buin' | 'paine'
+function sedeValida(sede: unknown): sede is SedeSuspension | undefined {
+  return sede === undefined || sede === 'buin' || sede === 'paine'
+}
+
 /** Hoy en Chile. Las vigencias son fechas, no instantes. */
 function hoyISO(): string {
   return fechaChile()
@@ -135,16 +144,19 @@ async function guardarProfesores(
  * botones que hacen lo contrario y no había forma de saber cuál correspondía,
  * así que la única manera de averiguarlo era apretar uno.
  */
-export async function estadoDiaSinClase(params: { fecha: string }) {
+export async function estadoDiaSinClase(params: { fecha: string; sede?: SedeSuspension }) {
   const { error: authErr, supabase, clubId } = await requireStaff()
   if (authErr || !supabase || !clubId) return { error: authErr ?? 'Acceso denegado' }
+  if (!sedeValida(params.sede)) return { error: 'Sede inválida' }
 
   const dia = diaDesdeFecha(params.fecha)
 
-  const { data: bloques, error: errBloques } = await supabase.from('bloques_horario')
+  let qBloques = supabase.from('bloques_horario')
     .select('id').eq('club_id', clubId).eq('dia_semana', dia)
     .lte('vigente_desde', params.fecha)
     .or(`vigente_hasta.is.null,vigente_hasta.gte.${params.fecha}`)
+  if (params.sede) qBloques = qBloques.eq('sede', params.sede)
+  const { data: bloques, error: errBloques } = await qBloques
   if (errBloques) return { error: 'No se pudo leer el horario: ' + errBloques.message }
 
   const ids = (bloques ?? []).map((b: { id: string }) => b.id)
@@ -163,9 +175,10 @@ export async function estadoDiaSinClase(params: { fecha: string }) {
   }
 }
 
-export async function marcarDiaSinClase(params: { fecha: string; motivo?: string; deshacer?: boolean }) {
+export async function marcarDiaSinClase(params: { fecha: string; motivo?: string; deshacer?: boolean; sede?: SedeSuspension }) {
   const { error: authErr, supabase, clubId } = await requireStaff()
   if (authErr || !supabase || !clubId) return { error: authErr ?? 'Acceso denegado' }
+  if (!sedeValida(params.sede)) return { error: 'Sede inválida' }
 
   const dia = diaDesdeFecha(params.fecha)
 
@@ -177,8 +190,9 @@ export async function marcarDiaSinClase(params: { fecha: string; motivo?: string
   // quedaba suspendido para siempre: no había ningún bloque vigente que
   // encontrar y la función se iba con "No hay grupos que funcionen los mar".
   if (params.deshacer) {
-    const { data: todos, error: errTodos } = await supabase.from('bloques_horario')
-      .select('id').eq('club_id', clubId)
+    let qTodos = supabase.from('bloques_horario').select('id').eq('club_id', clubId)
+    if (params.sede) qTodos = qTodos.eq('sede', params.sede)
+    const { data: todos, error: errTodos } = await qTodos
     if (errTodos) return { error: 'No se pudo leer el horario: ' + errTodos.message }
     const idsClub = (todos ?? []).map((b: { id: string }) => b.id)
     if (idsClub.length === 0) return { success: true, grupos: 0, deshecho: true }
@@ -189,14 +203,17 @@ export async function marcarDiaSinClase(params: { fecha: string; motivo?: string
     return { success: true, grupos: idsClub.length, deshecho: true }
   }
 
-  const { data: bloques, error: errBloques } = await supabase.from('bloques_horario')
+  let qBloques = supabase.from('bloques_horario')
     .select('id').eq('club_id', clubId).eq('dia_semana', dia)
     .lte('vigente_desde', params.fecha)
     .or(`vigente_hasta.is.null,vigente_hasta.gte.${params.fecha}`)
+  if (params.sede) qBloques = qBloques.eq('sede', params.sede)
+  const { data: bloques, error: errBloques } = await qBloques
   if (errBloques) return { error: 'No se pudo leer el horario: ' + errBloques.message }
   if (!bloques?.length) {
     const nombre = diaLabel(dia).toLowerCase()
-    return { error: `No hay grupos que funcionen los ${nombre.endsWith('s') ? nombre : nombre + 's'}` }
+    const enSede = params.sede === 'paine' ? ' en Paine' : params.sede === 'buin' ? ' en Buin' : ''
+    return { error: `No hay grupos que funcionen los ${nombre.endsWith('s') ? nombre : nombre + 's'}${enSede}` }
   }
 
   const ids = bloques.map((b: { id: string }) => b.id)
@@ -224,23 +241,28 @@ export async function diasSinClase() {
   if (authErr || !supabase || !clubId) return { error: authErr ?? 'Acceso denegado' }
 
   const { data: bloques, error: errBloques } = await supabase.from('bloques_horario')
-    .select('id').eq('club_id', clubId)
+    .select('id,sede').eq('club_id', clubId)
   if (errBloques) return { error: 'No se pudo leer el horario: ' + errBloques.message }
 
-  const ids = (bloques ?? []).map((b: { id: string }) => b.id)
+  const sedeDe = new Map<string, string>((bloques ?? []).map((b: { id: string; sede: string }) => [b.id, b.sede]))
+  const ids = [...sedeDe.keys()]
   if (ids.length === 0) return { dias: [] }
 
   const { data: exc, error: errExc } = await supabase.from('bloque_excepciones')
-    .select('fecha,motivo').in('bloque_id', ids).order('fecha', { ascending: false })
+    .select('bloque_id,fecha,motivo').in('bloque_id', ids).order('fecha', { ascending: false })
   if (errExc) return { error: 'No se pudieron leer las suspensiones: ' + errExc.message }
 
   // Una fecha suspendida son varias filas, una por grupo. El profe piensa en
-  // días, no en grupos: se agrupan por fecha y se cuenta cuántos cayeron.
-  const porFecha = new Map<string, { fecha: string; motivo: string | null; grupos: number }>()
-  for (const e of (exc ?? []) as { fecha: string; motivo: string | null }[]) {
-    const ya = porFecha.get(e.fecha)
+  // días y sedes, no en grupos: se agrupan por fecha + sede y se cuenta cuántos
+  // cayeron. Si se cancelaron las dos sedes salen dos filas, cada una
+  // restaurable por separado.
+  const porFecha = new Map<string, { fecha: string; sede: string; motivo: string | null; grupos: number }>()
+  for (const e of (exc ?? []) as { bloque_id: string; fecha: string; motivo: string | null }[]) {
+    const sede = sedeDe.get(e.bloque_id) ?? ''
+    const clave = `${e.fecha}|${sede}`
+    const ya = porFecha.get(clave)
     if (ya) { ya.grupos += 1; ya.motivo = ya.motivo ?? e.motivo }
-    else porFecha.set(e.fecha, { fecha: e.fecha, motivo: e.motivo, grupos: 1 })
+    else porFecha.set(clave, { fecha: e.fecha, sede, motivo: e.motivo, grupos: 1 })
   }
 
   return {

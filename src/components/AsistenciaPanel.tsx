@@ -169,7 +169,7 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
   const [misBloquesHoy, setMisBloquesHoy] = useState<any[] | null>(null)
   // Le tocaba entrenar hoy, pero el día está marcado sin clase.
   // Lo mismo pero para el staff, sobre el día que está mirando.
-  const [suspension,    setSuspension]    = useState<{ grupos: number; motivo: string | null } | null>(null)
+  const [suspension,    setSuspension]    = useState<{ grupos: number; motivo: string | null; sedes: string[] } | null>(null)
   // Sube cada vez que llega un cambio en vivo. Es lo que obliga a recalcular
   // los grupos del día y sus inscritos, que viven en un efecto aparte.
   const [revision, setRevision] = useState(0)
@@ -330,13 +330,15 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
     // foránea `bloque_id` y filtre por club del otro lado. Desde el navegador
     // cada viaje son ~320 ms, y esto se llama cada vez que se cambia de día.
     const { data } = await supabase.from('bloque_excepciones')
-      .select('motivo,bloques_horario!inner(club_id)')
+      .select('motivo,bloques_horario!inner(club_id,sede)')
       .eq('fecha', fecha)
       .eq('bloques_horario.club_id', id)
-    const filas = (data ?? []) as { motivo: string | null }[]
+    const filas = (data ?? []) as unknown as { motivo: string | null; bloques_horario: { sede: string } | null }[]
+    // Buin a veces cancela un recinto y el otro no: el aviso dice cuál.
+    const sedes = [...new Set(filas.map(f => f.bloques_horario?.sede).filter(Boolean))] as string[]
     setSuspension(filas.length === 0
       ? null
-      : { grupos: filas.length, motivo: filas.map(f => f.motivo).find(Boolean) ?? null })
+      : { grupos: filas.length, motivo: filas.map(f => f.motivo).find(Boolean) ?? null, sedes })
   }, [clubId, esAdminOProfesor])
 
   const cargarAsistenciasDia = useCallback(async (fecha: string) => {
@@ -862,7 +864,8 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
       {esAdminOProfesor && suspension && (
         <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 12,
           padding: '12px 16px', marginBottom: 16, fontSize: 13, color: '#c2410c' }}>
-          <strong>🚫 Este día está marcado sin clase</strong>
+          <strong>🚫 Este día está marcado sin clase{suspension.sedes.length === 1
+            ? ` en ${suspension.sedes[0] === 'paine' ? 'Paine' : 'Buin'}` : ''}</strong>
           {suspension.motivo ? ` — ${suspension.motivo}` : ''}
           {` · ${suspension.grupos} grupo${suspension.grupos === 1 ? '' : 's'}.`}
           <div style={{ fontSize: 12, marginTop: 3, color: muted }}>

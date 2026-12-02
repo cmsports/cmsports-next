@@ -64,6 +64,8 @@ const labelStyle = { fontSize: 11, color: muted, display: 'block' as const, marg
 const COLORES = ['#ede9fe', '#ecfdf5', '#eff6ff', '#fff7ed', '#fef2f2', '#f0fdfa']
 const COLORES_TEXTO = ['#5b21b6', '#065f46', '#1d4ed8', '#c2410c', '#b91c1c', '#0f766e']
 
+const nombreSede = (s: string) => s === 'paine' ? 'Paine' : s === 'buin' ? 'Buin' : s
+
 function colorDe(nombre: string) {
   let suma = 0
   for (const c of nombre) suma += c.charCodeAt(0)
@@ -95,7 +97,8 @@ export default function HorarioPage() {
   const [errorForm, setErrorForm]   = useState('')
   const [eliminandoId, setEliminandoId] = useState<string | null>(null)
   const [modalFeriado, setModalFeriado] = useState(false)
-  const [feriado, setFeriado] = useState({ fecha: '', motivo: '' })
+  // sede '' = las dos sedes. Buin a veces se cancela en un recinto y en el otro no.
+  const [feriado, setFeriado] = useState<{ fecha: string; motivo: string; sede: '' | 'buin' | 'paine' }>({ fecha: '', motivo: '', sede: '' })
   const [feriadoMsg, setFeriadoMsg] = useState('')
   // Cómo está la fecha elegida antes de tocar nada: cuántos grupos se dictan y
   // cuántos ya están suspendidos.
@@ -105,7 +108,7 @@ export default function HorarioPage() {
   // Los días ya marcados, para poder devolver el que se marcó por error sin
   // tener que acordarse de la fecha exacta.
   const [marcados, setMarcados] = useState<
-    { fecha: string; dia: string; motivo: string | null; grupos: number }[] | null
+    { fecha: string; sede: string; dia: string; motivo: string | null; grupos: number }[] | null
   >(null)
   const [restaurando, setRestaurando] = useState<string | null>(null)
 
@@ -244,7 +247,7 @@ export default function HorarioPage() {
     let vigente = true
     setFeriadoEstado(null)
     void (async () => {
-      const res = await estadoDiaSinClase({ fecha: feriado.fecha })
+      const res = await estadoDiaSinClase({ fecha: feriado.fecha, sede: feriado.sede || undefined })
       if (!vigente) return
       if ('error' in res && res.error) { setFeriadoMsg(res.error); return }
       setFeriadoMsg('')
@@ -255,7 +258,7 @@ export default function HorarioPage() {
       })
     })()
     return () => { vigente = false }
-  }, [modalFeriado, feriado.fecha])
+  }, [modalFeriado, feriado.fecha, feriado.sede])
 
   const cargarMarcados = useCallback(async () => {
     const res = await diasSinClase()
@@ -267,18 +270,19 @@ export default function HorarioPage() {
   }, [modalFeriado, cargarMarcados])
 
   /** Devolver un día de la lista. No pide confirmación: se puede volver a marcar. */
-  async function restaurarFecha(fecha: string) {
-    setRestaurando(fecha)
+  async function restaurarFecha(fecha: string, sede: string) {
+    setRestaurando(`${fecha}|${sede}`)
     setFeriadoMsg('')
-    const res = await marcarDiaSinClase({ fecha, deshacer: true })
+    const sedeRes = sede === 'buin' || sede === 'paine' ? sede : undefined
+    const res = await marcarDiaSinClase({ fecha, deshacer: true, sede: sedeRes })
     setRestaurando(null)
     if (res?.error) { setFeriadoMsg(res.error); return }
-    setFeriadoMsg(`Listo: el ${fecha} vuelve a contar como día de entrenamiento.`)
+    setFeriadoMsg(`Listo: el ${fecha}${sedeRes ? ` en ${nombreSede(sedeRes)}` : ''} vuelve a contar como día de entrenamiento.`)
     await cargarMarcados()
     // Si es justo la fecha del campo, el cartel de arriba también tiene que
     // reflejar lo que quedó.
     if (fecha === feriado.fecha) {
-      const ahora = await estadoDiaSinClase({ fecha })
+      const ahora = await estadoDiaSinClase({ fecha, sede: feriado.sede || undefined })
       if (!('error' in ahora && ahora.error)) {
         setFeriadoEstado({
           grupos: (ahora as { grupos: number }).grupos,
@@ -292,15 +296,17 @@ export default function HorarioPage() {
   async function guardarFeriado(deshacer: boolean) {
     setGuardando(true)
     setFeriadoMsg('')
-    const res = await marcarDiaSinClase({ fecha: feriado.fecha, motivo: feriado.motivo, deshacer })
+    const sede = feriado.sede || undefined
+    const res = await marcarDiaSinClase({ fecha: feriado.fecha, motivo: feriado.motivo, deshacer, sede })
     setGuardando(false)
     if (res?.error) { setFeriadoMsg(res.error); return }
+    const enSede = sede ? ` en ${nombreSede(sede)}` : ''
     setFeriadoMsg(deshacer
-      ? `Listo: el ${feriado.fecha} vuelve a contar como día de entrenamiento.`
-      : `Listo: el ${feriado.fecha} no cuenta para ${res.grupos} grupo${res.grupos === 1 ? '' : 's'}.`)
+      ? `Listo: el ${feriado.fecha}${enSede} vuelve a contar como día de entrenamiento.`
+      : `Listo: el ${feriado.fecha}${enSede} no cuenta para ${res.grupos} grupo${res.grupos === 1 ? '' : 's'}.`)
     // Volver a leer el estado deja el modal mostrando lo que quedó, no lo que
     // había cuando se abrió.
-    const ahora = await estadoDiaSinClase({ fecha: feriado.fecha })
+    const ahora = await estadoDiaSinClase({ fecha: feriado.fecha, sede })
     if (!('error' in ahora && ahora.error)) {
       setFeriadoEstado({
         grupos: (ahora as { grupos: number }).grupos,
@@ -369,7 +375,7 @@ export default function HorarioPage() {
           </p>
         </div>
         {esStaff && tab === 'grilla' && (
-          <button onClick={() => { setFeriado({ fecha: '', motivo: '' }); setFeriadoMsg(''); setModalFeriado(true) }}
+          <button onClick={() => { setFeriado({ fecha: '', motivo: '', sede: '' }); setFeriadoMsg(''); setModalFeriado(true) }}
             style={{ background: '#fff', color: muted, border: '1px solid #e2e8f0', borderRadius: 8, padding: '9px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', marginRight: 8 }}>
             Día sin clase
           </button>
@@ -786,9 +792,24 @@ export default function HorarioPage() {
               </button>
             </div>
             <p style={{ fontSize: 12, color: hint, marginBottom: 16 }}>
-              Deja de contar como entrenamiento para todos los grupos que funcionan ese día.
+              Deja de contar como entrenamiento para los grupos que funcionan ese día en la sede elegida.
               Sin esto, un feriado aparece como clase pendiente de registrar.
             </p>
+
+            <div style={{ marginBottom: 12 }}>
+              <label style={labelStyle}>Sede</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {([['', 'Las dos'], ['buin', 'Buin'], ['paine', 'Paine']] as const).map(([v, l]) => (
+                  <button key={v} type="button" onClick={() => setFeriado(f => ({ ...f, sede: v }))}
+                    style={{ flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                      border: feriado.sede === v ? '1px solid #6366f1' : '1px solid #e2e8f0',
+                      background: feriado.sede === v ? '#eef2ff' : '#fff',
+                      color: feriado.sede === v ? '#4338ca' : muted }}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div style={{ marginBottom: 12 }}>
               <label style={labelStyle}>Fecha *</label>
@@ -806,7 +827,7 @@ export default function HorarioPage() {
             {feriado.fecha && feriadoEstado && (
               feriadoEstado.grupos === 0 ? (
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '9px 12px', fontSize: 12, color: muted, marginBottom: 14 }}>
-                  Ese día no funciona ningún grupo. No hay nada que suspender.
+                  Ese día no funciona ningún grupo{feriado.sede ? ` en ${nombreSede(feriado.sede)}` : ''}. No hay nada que suspender.
                 </div>
               ) : feriadoEstado.suspendidos > 0 ? (
                 <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '9px 12px', fontSize: 12, color: '#c2410c', marginBottom: 14, fontWeight: 600 }}>
@@ -880,22 +901,22 @@ export default function HorarioPage() {
               ) : (
                 <div style={{ maxHeight: 190, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {marcados.map(d => (
-                    <div key={d.fecha}
+                    <div key={`${d.fecha}|${d.sede}`}
                       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
                         background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px' }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#c2410c' }}>
-                          {d.dia ? `${d.dia} ` : ''}{d.fecha}
+                          {d.dia ? `${d.dia} ` : ''}{d.fecha} · {nombreSede(d.sede)}
                         </div>
                         <div style={{ fontSize: 11, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {d.motivo || 'sin motivo'} · {d.grupos} grupo{d.grupos === 1 ? '' : 's'}
                         </div>
                       </div>
-                      <button onClick={() => restaurarFecha(d.fecha)} disabled={restaurando === d.fecha}
+                      <button onClick={() => restaurarFecha(d.fecha, d.sede)} disabled={restaurando === `${d.fecha}|${d.sede}`}
                         style={{ flexShrink: 0, padding: '6px 11px', fontSize: 12, fontWeight: 600, borderRadius: 7,
                           border: '1px solid #e2e8f0', background: '#fff', color: muted,
-                          cursor: restaurando === d.fecha ? 'default' : 'pointer' }}>
-                        {restaurando === d.fecha ? 'Restaurando...' : 'Sí hubo clase'}
+                          cursor: restaurando === `${d.fecha}|${d.sede}` ? 'default' : 'pointer' }}>
+                        {restaurando === `${d.fecha}|${d.sede}` ? 'Restaurando...' : 'Sí hubo clase'}
                       </button>
                     </div>
                   ))}

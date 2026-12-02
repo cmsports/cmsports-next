@@ -321,6 +321,14 @@ describe('marcarDiaSinClase', () => {
     expect(res).toMatchObject({ success: true, grupos: 1 })
   })
 
+  it('rechaza una sede que no existe en vez de suspender todo el club', async () => {
+    conBase({ bloques_horario: [{ id: 'b1' }], bloque_excepciones: [] })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = await marcarDiaSinClase({ fecha: '2026-09-18', sede: 'ambos' as any })
+    expect(res).toEqual({ error: 'Sede inválida' })
+    expect(fake.escrituras('bloque_excepciones')).toEqual([])
+  })
+
   it('deshacer borra la excepción', async () => {
     conBase({ bloques_horario: [{ id: 'b1' }] })
 
