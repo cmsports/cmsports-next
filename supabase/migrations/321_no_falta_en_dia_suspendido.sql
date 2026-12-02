@@ -28,7 +28,7 @@
 -- No escribe ninguna fila, por eso va para todos los clubes.
 --
 -- EJECUCIÓN MANUAL: Supabase Dashboard > SQL Editor.
--- Corrida el: ____________  (anotar la fecha al aplicarla)
+-- Corrida el: 2026-12-02
 
 BEGIN;
 SELECT _migracion_nueva('321_no_falta_en_dia_suspendido');
