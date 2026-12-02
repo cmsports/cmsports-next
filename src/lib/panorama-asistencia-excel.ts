@@ -31,6 +31,7 @@ const DIA_LARGO: Record<string, string> = {
 
 const ETIQUETA_ESTADO: Record<string, string> = {
   presente: 'Vino', ausente: 'Faltó', pendiente: 'Sin registrar', extraordinaria: 'Clase extra',
+  suspendido: 'Suspendido (sin clase)',
 }
 
 function pctTexto(v: number | null): string {

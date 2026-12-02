@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bloquesSinInscripcion, calendarioJugador, diasDelRango, diasHabiles, indexar, indicadores,
-  sesionesDelMes,
+  sesionesDelMes, sinFaltasSuspendidas,
   type DatosHistorial, type EstadoDia,
 } from './historialAsistencia'
 
@@ -74,12 +74,73 @@ describe('calendarioJugador', () => {
     expect(cal[0].estado).toBe('pendiente')
   })
 
-  it('un día con excepción deja de contar como entrenamiento', () => {
+  it('un día con excepción se muestra suspendido y deja de contar como entrenamiento', () => {
     const cal = calendarioJugador(JUG, '2026-08-01', '2026-08-14', datos({
       inscripciones: inscritoMarJue,
+      excepciones: [{ bloque_id: 'b-mar', fecha: '2026-08-11', motivo: 'feriado' }],
+    }))
+    expect(cal.map(d => `${d.fecha} ${d.estado}`)).toEqual([
+      '2026-08-04 pendiente', '2026-08-06 pendiente', '2026-08-11 suspendido', '2026-08-13 pendiente',
+    ])
+    expect(cal[2].motivo).toBe('feriado')
+    expect(indicadores(cal)).toMatchObject({ programados: 3, suspendidos: 1 })
+  })
+
+  // Paine, viernes 13 y 27 de noviembre de 2026: el recinto no abrió, el profe
+  // igual pasó "ausente" y a los alumnos les contó como inasistencia.
+  it('un ausente en día suspendido sale suspendido y no baja el porcentaje', () => {
+    const cal = calendarioJugador(JUG, '2026-08-01', '2026-08-14', datos({
+      inscripciones: inscritoMarJue, hoy: '2026-08-20',
+      asistencias: [
+        { jugador_id: JUG, fecha: '2026-08-04', estado: 'presente' },
+        { jugador_id: JUG, fecha: '2026-08-06', estado: 'presente' },
+        { jugador_id: JUG, fecha: '2026-08-11', estado: 'ausente' },
+        { jugador_id: JUG, fecha: '2026-08-13', estado: 'presente' },
+      ],
       excepciones: [{ bloque_id: 'b-mar', fecha: '2026-08-11' }],
     }))
-    expect(cal.map(d => d.fecha)).toEqual(['2026-08-04', '2026-08-06', '2026-08-13'])
+    expect(cal.find(d => d.fecha === '2026-08-11')?.estado).toBe('suspendido')
+    const ind = indicadores(cal)
+    expect(ind).toMatchObject({ porcentaje: 100, ausentes: 0, suspendidos: 1, rachaPresentes: 3, mejorRacha: 3 })
+    expect(ind.porMes[0]).toMatchObject({ ausentes: 0, pendientes: 0 })
+  })
+
+  it('un presente en día suspendido se respeta: alguien vino igual', () => {
+    const cal = calendarioJugador(JUG, '2026-08-11', '2026-08-11', datos({
+      inscripciones: inscritoMarJue,
+      asistencias: [{ jugador_id: JUG, fecha: '2026-08-11', estado: 'presente' }],
+      excepciones: [{ bloque_id: 'b-mar', fecha: '2026-08-11' }],
+    }))
+    expect(cal[0].estado).toBe('presente')
+  })
+
+  it('si solo uno de sus grupos del día se suspendió, el día es normal', () => {
+    const bloqueMarPaine = { ...bloqueMar, id: 'b-mar-paine', sede: 'paine', nombre: 'Paine Martes' }
+    const cal = calendarioJugador(JUG, '2026-08-11', '2026-08-11', datos({
+      bloques: [bloqueMar, bloqueMarPaine],
+      inscripciones: [
+        { bloque_id: 'b-mar', jugador_id: JUG, vigente_desde: '2026-08-01', vigente_hasta: null },
+        { bloque_id: 'b-mar-paine', jugador_id: JUG, vigente_desde: '2026-08-01', vigente_hasta: null },
+      ],
+      hoy: '2026-08-20',
+      asistencias: [{ jugador_id: JUG, fecha: '2026-08-11', estado: 'ausente' }],
+      excepciones: [{ bloque_id: 'b-mar-paine', fecha: '2026-08-11' }],
+    }))
+    expect(cal[0]).toMatchObject({ estado: 'ausente', bloqueIds: ['b-mar'] })
+  })
+
+  it('sinFaltasSuspendidas saca solo las faltas de días suspendidos', () => {
+    const d = datos({
+      inscripciones: inscritoMarJue,
+      excepciones: [{ bloque_id: 'b-mar', fecha: '2026-08-11' }],
+    })
+    const regs = [
+      { jugador_id: JUG, fecha: '2026-08-11', estado: 'ausente' },
+      { jugador_id: JUG, fecha: '2026-08-13', estado: 'ausente' },
+      { jugador_id: 'otro', fecha: '2026-08-11', estado: 'ausente' },   // sin inscripción: no se toca
+    ]
+    expect(sinFaltasSuspendidas(regs, d).map(r => `${r.jugador_id} ${r.fecha}`))
+      .toEqual([`${JUG} 2026-08-13`, 'otro 2026-08-11'])
   })
 
   // El caso que motivó la dimensión temporal.
@@ -192,7 +253,7 @@ describe('indexar', () => {
         inscripciones: inscritoMar, hoy: '2026-08-20',
         excepciones: [{ bloque_id: 'b-mar', fecha: '2026-08-04' }],
       }))
-      expect(cal).toEqual([])
+      expect(cal.map(d => d.estado)).toEqual(['suspendido'])
     })
 
     it('el grupo sin lista pasada deja de marcar 100%', () => {
@@ -541,12 +602,12 @@ describe('bloques de fin de semana', () => {
     expect(sin.map(d => d.fecha)).toEqual(['2026-08-04', '2026-08-11'])
   })
 
-  it('un sábado suspendido no aparece', () => {
+  it('un sábado suspendido sale suspendido', () => {
     const cal = calendarioJugador(JUG, '2026-08-01', '2026-08-14', datos({
       bloques: [bloqueSab], inscripciones: [insSab],
       excepciones: [{ bloque_id: 'b-sab', fecha: '2026-08-08' }],
     }))
-    expect(cal.map(d => d.fecha)).toEqual(['2026-08-01'])
+    expect(cal.map(d => `${d.fecha} ${d.estado}`)).toEqual(['2026-08-01 pendiente', '2026-08-08 suspendido'])
   })
 
   it('diasHabiles sigue dejando fuera el fin de semana', () => {

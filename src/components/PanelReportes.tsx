@@ -14,7 +14,7 @@ import {
 import { descargarExcelReporteMes } from '@/lib/reportesMes-excel'
 import { descargarPdfReporteMes } from '@/lib/reportesMes-pdf'
 import { cargarHistorialClub } from '@/lib/supabase/historial'
-import { calendarioJugador, indexar } from '@/lib/domain/historialAsistencia'
+import { calendarioJugador, indexar, noCuenta } from '@/lib/domain/historialAsistencia'
 
 const supabase = createClient()
 
@@ -145,7 +145,7 @@ export default function PanelReportes({ clubId }: { clubId: string }) {
     const conteo = new Map<string, Map<string, { presentes: number; ausentes: number }>>()
     for (const jugadorId of idsInscritos) {
       for (const dia of calendarioJugador(jugadorId, desde, hasta, datosClub, indice)) {
-        if (dia.estado === 'extraordinaria' || dia.estado === 'pendiente') continue
+        if (noCuenta(dia.estado) || dia.estado === 'pendiente') continue
         // Por id: hay bloques distintos con el mismo nombre (seis "Adulto -
         // Master"), y por nombre se perdían todos menos uno.
         for (const bloqueId of dia.bloqueIds) {

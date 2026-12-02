@@ -11,7 +11,7 @@
  * y lo corta por fecha, por semana y por grupo.
  */
 
-import type { DiaCalendario } from './historialAsistencia'
+import { noCuenta, type DiaCalendario } from './historialAsistencia'
 
 /** El calendario ya armado de un jugador. */
 export type CalendarioDeJugador = {
@@ -116,6 +116,8 @@ export type ResumenDia = Conteo & {
   dia: string
   /** Cuántos jugadores tenían que venir ese día. 0 = no había clases. */
   programados: number
+  /** Cuántos tenían clase pero el club la marcó sin clase. */
+  suspendidos: number
 }
 
 /**
@@ -130,24 +132,27 @@ export function resumenPorDia(
   desde: string,
   hasta: string,
 ): ResumenDia[] {
-  const porFecha = new Map<string, Conteo & { programados: number }>()
+  const porFecha = new Map<string, Conteo & { programados: number; suspendidos: number }>()
 
   for (let f = desde; f <= hasta; f = sumarDias(f, 1)) {
-    porFecha.set(f, { ...conteoVacio(), programados: 0 })
+    porFecha.set(f, { ...conteoVacio(), programados: 0, suspendidos: 0 })
   }
 
   for (const { dias } of calendarios) {
     for (const d of dias) {
       const acc = porFecha.get(d.fecha)
       if (!acc) continue // fuera del rango pedido
-      if (d.estado === 'extraordinaria') continue
+      // Un día suspendido no tenía clase: no es programado, pero se cuenta
+      // aparte para que la tira lo pinte como suspendido y no como vacío.
+      if (d.estado === 'suspendido') { acc.suspendidos++; continue }
+      if (noCuenta(d.estado)) continue
       acc.programados++
       acumular(acc, d.estado)
     }
   }
 
   return [...porFecha.entries()]
-    .map(([fecha, acc]) => ({ ...cerrar(acc), programados: acc.programados, fecha, dia: diaDeLaSemana(fecha) }))
+    .map(([fecha, acc]) => ({ ...cerrar(acc), programados: acc.programados, suspendidos: acc.suspendidos, fecha, dia: diaDeLaSemana(fecha) }))
     .sort((a, b) => a.fecha.localeCompare(b.fecha))
 }
 
@@ -175,7 +180,7 @@ export function resumenPorSemana(
   for (const { dias } of calendarios) {
     for (const d of dias) {
       if (d.fecha < desde || d.fecha > hasta) continue
-      if (d.estado === 'extraordinaria') continue
+      if (noCuenta(d.estado)) continue
       const inicio = lunesDeLaSemana(d.fecha)
       const acc = porSemana.get(inicio)
       if (!acc) continue
@@ -213,7 +218,7 @@ export function resumenPorGrupo(
   for (const { jugador, dias } of calendarios) {
     for (const d of dias) {
       if (d.fecha < desde || d.fecha > hasta) continue
-      if (d.estado === 'extraordinaria') continue
+      if (noCuenta(d.estado)) continue
       for (const nombre of d.bloques) {
         const acc = m.get(nombre) ?? { ...conteoVacio(), programados: 0, jugadores: new Set<string>() }
         acc.programados++
