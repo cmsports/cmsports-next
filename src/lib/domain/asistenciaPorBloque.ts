@@ -10,7 +10,7 @@
  * `calendarioJugador` en historialAsistencia.ts. Esto solo lo reparte.
  */
 
-import { calendarioJugador, indexar, type BloqueVigente, type DatosHistorial } from './historialAsistencia'
+import { calendarioJugador, indexar, noCuenta, type BloqueVigente, type DatosHistorial } from './historialAsistencia'
 
 export type JugadorDeBloque = {
   id: string
@@ -139,7 +139,7 @@ export function agruparPorBloque(
 
   for (const j of jugadores) {
     for (const dia of calendarioJugador(j.id, desde, hasta, datos, indice)) {
-      if (dia.estado === 'extraordinaria') continue
+      if (noCuenta(dia.estado)) continue
       const mesKey = dia.fecha.slice(0, 7)
       // Por id, nunca por nombre: el club tiene seis bloques llamados "Adulto -
       // Master" y tres "Menores Avanzado". Indexarlos por nombre dejaba vivo uno

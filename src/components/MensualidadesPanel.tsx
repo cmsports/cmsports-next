@@ -13,7 +13,7 @@ import { montoEsperado, montoIngresado, SIN_CUOTA } from '@/lib/domain/mensualid
 import { fechaChile } from '@/lib/domain/fechaChile'
 import { useEnVivo } from '@/lib/useEnVivo'
 import { cargarHistorialClub } from '@/lib/supabase/historial'
-import { calendarioJugador, indexar, indicadores } from '@/lib/domain/historialAsistencia'
+import { calendarioJugador, indexar, indicadores, noCuenta } from '@/lib/domain/historialAsistencia'
 import { useModulos } from '@/lib/hooks/useModulos'
 import { idsInactivosRetencion } from '@/lib/supabase/inactivos'
 
@@ -124,7 +124,7 @@ export function MensualidadesPanel({ onPagoRegistrado, mes: mesProp, anio: anioP
         const dias = calendarioJugador(jugadorId, desde, hoy, datosClub, indice)
         const porMes = new Map<string, { presentes: number; ausentes: number; fechas: string[] }>()
         for (const d of dias) {
-          if (d.estado === 'extraordinaria' || d.estado === 'pendiente') continue
+          if (noCuenta(d.estado) || d.estado === 'pendiente') continue
           const mesKey = d.fecha.slice(0, 7)
           const acc = porMes.get(mesKey) ?? { presentes: 0, ausentes: 0, fechas: [] }
           if (d.estado === 'presente') { acc.presentes++; acc.fechas.push(d.fecha) } else acc.ausentes++

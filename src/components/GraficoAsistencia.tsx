@@ -14,6 +14,8 @@ import {
 import { Line } from 'react-chartjs-2'
 import { Download } from 'lucide-react'
 import { fechaChile } from '@/lib/domain/fechaChile'
+import { sinFaltasSuspendidas } from '@/lib/domain/historialAsistencia'
+import { cargarSuspensiones } from '@/lib/supabase/historial'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
@@ -93,15 +95,18 @@ export default function GraficoAsistencia({ clubId, modo = 'dashboard', fechaSel
       // que seguir contando como día de 0%, no desaparecer.
       // Sin las visitas de torneos y ligas (es_externo): no son del padrón, y
       // llenaban "sin asistencia" de "18", "40", "ALEXANDER TARBES"...
-      const [{ data: jugs }, { data: asist }] = await Promise.all([
+      const [{ data: jugs }, { data: asist }, suspensiones] = await Promise.all([
         supabase.from('jugadores').select('id,nombre').eq('club_id', clubId).eq('estado', 'activo')
           .or('es_externo.is.null,es_externo.eq.false'),
         supabase.from('asistencia').select('fecha,jugador_id,estado').eq('club_id', clubId).gte('fecha', desdeStr),
+        cargarSuspensiones(clubId, desdeStr, fechaChile()),
       ])
 
       if (!activo) return
       const jugadoresData = jugs || []
-      const registros = asist || []
+      // Un "ausente" en un día que el club marcó sin clase no es falta: si
+      // quedara, entraría al denominador y bajaría la curva de ese día.
+      const registros = sinFaltasSuspendidas(asist || [], suspensiones)
       const filasData = registros
         .filter((a: any) => a.estado === 'presente')
         .map((a: any) => ({ fecha: a.fecha, date: new Date(a.fecha + 'T12:00:00'), jugador_id: a.jugador_id }))
@@ -129,6 +134,10 @@ export default function GraficoAsistencia({ clubId, modo = 'dashboard', fechaSel
         // asistencia de los demás clubes, y cada uno recargaba este gráfico.
         event: '*', schema: 'public', table: 'asistencia', filter: `club_id=eq.${clubId}`,
       }, refrescar)
+      // Marcar o restaurar un día sin clase cambia qué faltas cuentan. La
+      // tabla no tiene club_id: llegan las de todos los clubes, pero el
+      // refresco va con espera y es raro que alguien marque feriados.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bloque_excepciones' }, refrescar)
       .subscribe()
 
     return () => {
@@ -223,13 +232,19 @@ export default function GraficoAsistencia({ clubId, modo = 'dashboard', fechaSel
     setExportando(true)
     try {
       const supabase = createClient()
-      const [{ data: asistAll }, { data: jugsAll }] = await Promise.all([
+      const [{ data: asistCrudo }, { data: jugsAll }] = await Promise.all([
         supabase.from('asistencia').select('fecha,jugador_id,estado').eq('club_id', clubId).order('fecha', { ascending: true }),
         // Mismo filtro: este número es el denominador del promedio del Excel.
         supabase.from('jugadores').select('id').eq('club_id', clubId).eq('estado', 'activo')
           .or('es_externo.is.null,es_externo.eq.false'),
       ])
 
+      // Mismo criterio que en pantalla: las faltas de días suspendidos no
+      // marcan el día como "con lista pasada" ni bajan el promedio del mes.
+      const crudo = (asistCrudo || []) as { fecha: string; jugador_id: string; estado: string }[]
+      const asistAll = crudo.length > 0
+        ? sinFaltasSuspendidas(crudo, await cargarSuspensiones(clubId, crudo[0].fecha, fechaChile()))
+        : crudo
       const activos = (jugsAll || []).length || 1
       const porMes: Record<string, { jugadores: Set<string>; dias: Set<string>; total: number; porDiaSemana: Record<number, number> }> = {}
 

@@ -18,7 +18,7 @@ import { fechaChile, horaChile } from '@/lib/domain/fechaChile'
 import { diaDesdeFecha, hhmm, rangoHorario, ventanaAbierta } from '@/lib/domain/horario'
 import { entrenaEnSede, sedeLabel } from '@/lib/domain/sedeGrupo'
 import { cargarHistorialClub, cargarHistorialJugador } from '@/lib/supabase/historial'
-import { indexar, sesionesDelMes, calendarioJugador, indicadores, type SesionesMes, type DiaCalendario, type Indicadores } from '@/lib/domain/historialAsistencia'
+import { indexar, sesionesDelMes, calendarioJugador, indicadores, type SesionesMes, type DiaCalendario, type EstadoDia, type Indicadores } from '@/lib/domain/historialAsistencia'
 import { sumarDias } from '@/lib/domain/cuposDia'
 import {
   guardarJugadoresCache,
@@ -62,11 +62,14 @@ function fechaCorta(iso: string, dia: string): string {
   const [, m, d] = iso.split('-')
   return `${DIA_CORTO[dia] ?? dia} ${Number(d)} ${nombresMes[Number(m) - 1]?.slice(0, 3).toLowerCase() ?? m}`
 }
-const ESTADO_ASISTENCIA: Record<string, { label: string; color: string; bg: string }> = {
+// Mismos colores que el calendario histórico. Antes la clase extra iba en
+// morado acá y amarilla allá; el morado quedó para el día suspendido.
+const ESTADO_ASISTENCIA: Record<EstadoDia, { label: string; color: string; bg: string }> = {
   presente: { label: 'Asistió', color: '#16a34a', bg: '#f0fdf4' },
   ausente: { label: 'Faltó', color: '#dc2626', bg: '#fef2f2' },
   pendiente: { label: 'Por marcar', color: '#2563eb', bg: '#eff6ff' },
-  extraordinaria: { label: 'Clase extra', color: '#7c3aed', bg: '#f5f3ff' },
+  extraordinaria: { label: 'Clase extra', color: '#a16207', bg: '#fefce8' },
+  suspendido: { label: 'Suspendido', color: '#7c3aed', bg: '#f5f3ff' },
 }
 
 function marcaTiempoActual() {
@@ -142,6 +145,8 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
   // bloques de hoy: si sale de todos, nadie es candidato a clase extra nunca.
   const [bloquesDelDia, setBloquesDelDia] = useState<BloqueDelDia[]>([])
   const [inscritosDe,   setInscritosDe]   = useState<Record<string, string[]>>({})
+  // Los grupos de la fecha elegida que el club marcó sin clase.
+  const [suspendidosDia, setSuspendidosDia] = useState<Set<string>>(() => new Set())
   const [sedeSel,      setSedeSel]      = useState('')
   const [bloqueSel,    setBloqueSel]    = useState('')
 
@@ -421,7 +426,7 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
       if (!vigente) return
 
       const delDia = (bloques ?? []) as BloqueDelDia[]
-      if (delDia.length === 0) { setBloquesDelDia([]); setInscritosDe({}); return }
+      if (delDia.length === 0) { setBloquesDelDia([]); setInscritosDe({}); setSuspendidosDia(new Set()); return }
 
       // Las inscripciones tal como estaban esa fecha, no las abiertas de hoy:
       // alguien pudo haber salido del grupo la semana pasada y ese dia si
@@ -430,11 +435,19 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
       // Acotada a los grupos de este club y de este día. Antes venía sin filtro
       // y se descartaba en el navegador: son cuatro clubes en la misma base, así
       // que traía las inscripciones de todos para usar las de uno.
-      const { data: rel } = await supabase.from('bloque_jugadores')
-        .select('bloque_id,jugador_id')
-        .in('bloque_id', delDia.map(b => b.id))
-        .lte('vigente_desde', fechaVista)
-        .or(`vigente_hasta.is.null,vigente_hasta.gte.${fechaVista}`)
+      const [{ data: rel }, { data: exc }] = await Promise.all([
+        supabase.from('bloque_jugadores')
+          .select('bloque_id,jugador_id')
+          .in('bloque_id', delDia.map(b => b.id))
+          .lte('vigente_desde', fechaVista)
+          .or(`vigente_hasta.is.null,vigente_hasta.gte.${fechaVista}`),
+        // Cuáles de esos grupos están marcados sin clase: a sus inscritos no
+        // se les ofrece Presente/Ausente. Así se llegó a las faltas de Paine
+        // del 13 y 27 de noviembre: el día estaba suspendido y la lista
+        // dejaba marcar igual.
+        supabase.from('bloque_excepciones').select('bloque_id')
+          .in('bloque_id', delDia.map(b => b.id)).eq('fecha', fechaVista),
+      ])
       if (!vigente) return
 
       const porBloque: Record<string, string[]> = {}
@@ -443,6 +456,7 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
       }
       setBloquesDelDia(delDia)
       setInscritosDe(porBloque)
+      setSuspendidosDia(new Set((exc ?? []).map((e: { bloque_id: string }) => e.bloque_id)))
     })()
     return () => { vigente = false }
   }, [clubId, esAdminOProfesor, fechaVista, revision])
@@ -509,13 +523,14 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
     if (!clubId) return
     void cargarDatos(clubId)
     void cargarExtras(fechaVista)
+    void cargarSuspension(fechaVista)
     if (fechaVista !== hoy) void cargarAsistenciasDia(fechaVista)
     if (perfil?.rol === 'jugador') void cargarMiHistorial()
     // Los grupos del día y sus inscritos viven en otro efecto, con la fecha en
     // las dependencias. Sin este contador no se enteran de un cambio de
     // inscripciones, que es justo lo que hay que reflejar.
     setRevision(r => r + 1)
-  }, [cargarAsistenciasDia, cargarDatos, cargarExtras, cargarMiHistorial, clubId, fechaVista, hoy, perfil?.rol])
+  }, [cargarAsistenciasDia, cargarDatos, cargarExtras, cargarMiHistorial, cargarSuspension, clubId, fechaVista, hoy, perfil?.rol])
 
   useEnVivo(
     ['asistencia', 'clases_extraordinarias', 'bloque_jugadores', 'bloques_horario', 'bloque_excepciones'],
@@ -727,6 +742,12 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
   const conBloqueEseDia = new Set(Object.values(inscritosDe).flat())
   function tieneBloqueEseDia(jugadorId: string) {
     return conBloqueEseDia.has(jugadorId)
+  }
+  /** Todos sus grupos de ese día están suspendidos: no hay clase a la que venir ni faltar. */
+  function suspendidoEseDia(jugadorId: string) {
+    if (suspendidosDia.size === 0) return false
+    const suyos = Object.entries(inscritosDe).filter(([, ids]) => ids.includes(jugadorId)).map(([b]) => b)
+    return suyos.length > 0 && suyos.every(b => suspendidosDia.has(b))
   }
 
   /**
@@ -941,7 +962,7 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
                   <div key={d.fecha} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 20px', borderBottom: '1px solid #f1f5f9' }}>
                     <div>
                       <div style={{ fontSize: 13, color: text, fontWeight: 600 }}>{fechaCorta(d.fecha, d.dia)}</div>
-                      {d.bloques.length > 0 && <div style={{ fontSize: 11, color: hint, marginTop: 1 }}>{d.bloques.join(' · ')}</div>}
+                      {d.bloques.length > 0 && <div style={{ fontSize: 11, color: hint, marginTop: 1 }}>{d.bloques.join(' · ')}{d.motivo ? ` — ${d.motivo}` : ''}</div>}
                     </div>
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 20, background: info.bg, color: info.color, whiteSpace: 'nowrap' }}>
                       {info.label}
@@ -1193,16 +1214,17 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
                 {bloquesDeLaSede.map(b => {
                   const activo = bloqueSel === b.id
                   const cuantos = (inscritosDe[b.id] ?? []).length
+                  const susp = suspendidosDia.has(b.id)
                   // El nombre del grupo va en la pastilla: dos grupos del mismo
                   // día pueden empezar a la misma hora en sedes distintas, y por
                   // la hora sola no se distinguen.
                   return (
                     <button key={b.id} onClick={() => setBloqueSel(activo ? '' : b.id)}
                       style={{ padding: '5px 11px', fontSize: 12, fontWeight: 600, borderRadius: 20, cursor: 'pointer',
-                        border: `1px solid ${activo ? '#4f46e5' : '#e2e8f0'}`,
-                        background: activo ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : '#ffffff',
-                        color: activo ? '#ffffff' : muted }}>
-                      {rangoHorario(b.hora_inicio, b.hora_fin)} · {b.nombre} · {cuantos}
+                        border: `1px solid ${activo ? '#4f46e5' : susp ? '#c4b5fd' : '#e2e8f0'}`,
+                        background: activo ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : susp ? '#f5f3ff' : '#ffffff',
+                        color: activo ? '#ffffff' : susp ? '#7c3aed' : muted }}>
+                      {rangoHorario(b.hora_inicio, b.hora_fin)} · {b.nombre} · {cuantos}{susp ? ' · suspendido' : ''}
                     </button>
                   )
                 })}
@@ -1244,10 +1266,12 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
               el profe hace scroll mientras marca, y un contador que se va con
               el scroll obliga justo a lo que este contador viene a evitar. */}
           {listaRapida && filtrados.length > 0 && (() => {
-            const marcados  = filtrados.filter(j => yaRegistrado.has(j.id) || yaTieneExtra.has(j.id))
+            // Los de grupos suspendidos no tienen clase: no faltan ni son ausentes.
+            const conClase  = filtrados.filter(j => !suspendidoEseDia(j.id))
+            const marcados  = conClase.filter(j => yaRegistrado.has(j.id) || yaTieneExtra.has(j.id))
             const ausentes  = marcados.filter(j =>
               asistenciasMostradas.find(a => a.jugador_id === j.id)?.estado === 'ausente').length
-            const faltan    = filtrados.length - marcados.length
+            const faltan    = conClase.length - marcados.length
             const completo  = faltan === 0
             return (
               <div style={{
@@ -1258,7 +1282,7 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
                 borderRadius: 8, padding: '10px 14px', marginBottom: 8,
               }}>
                 <span style={{ fontSize: 15, fontWeight: 700, color: completo ? '#16a34a' : text, fontVariantNumeric: 'tabular-nums' }}>
-                  {marcados.length} de {filtrados.length}
+                  {marcados.length} de {conClase.length}
                 </span>
                 <span style={{ fontSize: 12, color: completo ? '#16a34a' : muted }}>
                   {completo
@@ -1276,13 +1300,15 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
                 // normal: lo suyo es siempre una clase extra. El botón lo dice
                 // desde antes de apretarlo, en vez de avisarlo después.
                 const esExtra = bloquesDelDia.length > 0 && !tieneBloqueEseDia(j.id)
+                const susp = suspendidoEseDia(j.id)
+                const marca = asistenciasMostradas.find(a => a.jugador_id === j.id)?.estado
                 const hecho = ya || yaExtra
                 return (
-                  <div key={j.id} onClick={() => !hecho && !esExtra && !esFuturo && registrarAsistencia(j.id)}
+                  <div key={j.id} onClick={() => !hecho && !esExtra && !esFuturo && !susp && registrarAsistencia(j.id)}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px',
                       minHeight: listaRapida ? 56 : undefined,
-                      borderBottom: '1px solid #e2e8f0', cursor: hecho || esExtra || esFuturo ? 'default' : 'pointer', opacity: hecho ? 0.6 : 1,
-                      background: esExtra && !hecho ? '#fffbeb' : undefined }}>
+                      borderBottom: '1px solid #e2e8f0', cursor: hecho || esExtra || esFuturo || susp ? 'default' : 'pointer', opacity: hecho ? 0.6 : 1,
+                      background: susp ? '#faf5ff' : esExtra && !hecho ? '#fffbeb' : undefined }}>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 600, color: text }}>{j.nombre}</div>
                       <div style={{ fontSize: 11, color: muted }}>
@@ -1294,6 +1320,10 @@ export default function AsistenciaPanel({ perfil }: { perfil: any }) {
                     </div>
                     {yaExtra
                       ? <span style={{ background: '#fef9c3', color: '#713f12', padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700 }}>🟡 Clase extra</span>
+                      // Su grupo no tuvo clase. Si ya le habían puesto ausente,
+                      // tampoco se muestra como falta: no cuenta en ningún lado.
+                      : susp && marca !== 'presente'
+                      ? <span style={{ background: '#f5f3ff', color: '#7c3aed', padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700 }}>Suspendido</span>
                       : ya
                         ? (asistenciasMostradas.find(a => a.jugador_id === j.id)?.estado === 'ausente'
                             ? <span style={{ background: '#fee2e2', color: '#dc2626', padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700 }}>✗ Ausente</span>

@@ -47,6 +47,8 @@ export type MetaPanorama = {
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const MESES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const DIAS_CORTO = ['L', 'M', 'M', 'J', 'V', 'S', 'D']
+/** Día que el club marcó sin clase. Morado, igual que en pantalla. */
+const MORADO_SUSP: RGB = [124, 58, 237]
 
 function fechaLarga(iso: string): string {
   const [a, m, d] = iso.split('-').map(Number)
@@ -250,13 +252,14 @@ function calendario(doc: any, y: number, x0: number, anchoMax: number, dias: Cal
     const d = estadoPorDia.get(iso)
     const tieneClase = !!d && d.bloques.length > 0
     let color: RGB = FONDO
-    if (tieneClase && d) color = d.estado === 'presente' ? VERDE : d.estado === 'ausente' ? mezclar(ROJO, 0.3) : mezclar(AMBAR, 0.3)
+    if (tieneClase && d) color = d.estado === 'presente' ? VERDE : d.estado === 'ausente' ? mezclar(ROJO, 0.3)
+      : d.estado === 'suspendido' ? mezclar(MORADO_SUSP, 0.4) : mezclar(AMBAR, 0.3)
     doc.setFillColor(...color); doc.setDrawColor(...color)
     doc.roundedRect(x, yy, celda, celda, 1, 1, 'F')
   })
   const yFin = yg + 7 * (celda + gap) + 4
   let lx = xg
-  for (const [texto, color] of [['Vino', VERDE], ['Faltó', mezclar(ROJO, 0.3)], ['Sin registrar', mezclar(AMBAR, 0.3)], ['Sin clase', FONDO]] as Array<[string, RGB]>) {
+  for (const [texto, color] of [['Vino', VERDE], ['Faltó', mezclar(ROJO, 0.3)], ['Sin registrar', mezclar(AMBAR, 0.3)], ['Suspendido', mezclar(MORADO_SUSP, 0.4)], ['Sin clase', FONDO]] as Array<[string, RGB]>) {
     doc.setFillColor(...color); doc.setDrawColor(...color)
     doc.roundedRect(lx, yFin, 3, 3, 0.7, 0.7, 'F')
     fuente(doc, 'normal', 7.5, GRIS)
@@ -307,7 +310,7 @@ export async function exportarPanoramaIndividualPdf(cals: CalendarioDeJugador[],
     if (f.porcentaje !== null) anillo(doc, W - MARGEN - 18, yCal + 16, 13, f.porcentaje, colorPorcentaje(f.porcentaje), 'asistencia')
 
     y = seccion(doc, y, marca, 'Sus días', `${dias.length} clases`)
-    const etiqueta: Record<string, string> = { presente: 'Vino', ausente: 'Faltó', pendiente: 'Sin registrar' }
+    const etiqueta: Record<string, string> = { presente: 'Vino', ausente: 'Faltó', pendiente: 'Sin registrar', suspendido: 'Suspendido (sin clase)' }
     autoTable(doc, {
       ...tabla(marca, {
         tamano: 8, anchos: { 0: 24, 1: 18, 3: 44 },
@@ -315,7 +318,7 @@ export async function exportarPanoramaIndividualPdf(cals: CalendarioDeJugador[],
           if (d.section !== 'body' || d.column.index !== 3) return
           const e = dias[d.row.index]?.estado
           d.cell.styles.fontStyle = 'bold'
-          d.cell.styles.textColor = e === 'presente' ? VERDE : e === 'ausente' ? ROJO : GRIS_CLARO
+          d.cell.styles.textColor = e === 'presente' ? VERDE : e === 'ausente' ? ROJO : e === 'suspendido' ? MORADO_SUSP : GRIS_CLARO
         },
       }),
       startY: y,

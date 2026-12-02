@@ -23,7 +23,21 @@ import { vigenteEn, type Vigencia } from './vigencia'
 // 'extraordinaria' es un día en que vino a un grupo que no es el suyo. No es un
 // estado de asistencia: es un hecho aparte, que no descuenta sesión ni entra en
 // el porcentaje. Aparece acá solo para poder pintarlo en el calendario.
-export type EstadoDia = 'presente' | 'ausente' | 'pendiente' | 'extraordinaria'
+//
+// 'suspendido' es un día que le tocaba entrenar pero el club lo marcó sin clase
+// (feriado, recinto cerrado). Antes el día simplemente desaparecía, y el profe
+// que igual había pasado "ausente" no tenía cómo ver por qué esa falta no
+// contaba. Ahora se ve —en morado— y tampoco entra en el porcentaje.
+export type EstadoDia = 'presente' | 'ausente' | 'pendiente' | 'extraordinaria' | 'suspendido'
+
+/**
+ * Los estados que no son asistencia del jugador a lo suyo: se muestran, pero no
+ * suman ni restan. Todo cálculo que haga `else ausentes++` tiene que saltarlos
+ * primero, o un feriado vuelve a contar como falta.
+ */
+export function noCuenta(estado: EstadoDia): boolean {
+  return estado === 'extraordinaria' || estado === 'suspendido'
+}
 
 /** Un día del calendario del jugador: le tocaba entrenar y esto pasó. */
 export type DiaCalendario = {
@@ -40,6 +54,8 @@ export type DiaCalendario = {
   bloqueIds: string[]
   /** Además de lo anterior, ese día vino a una clase extra. */
   extra: boolean
+  /** Solo en 'suspendido': por qué no hubo clase, si se anotó. */
+  motivo?: string | null
 }
 
 export type BloqueVigente = Vigencia & {
@@ -65,7 +81,7 @@ export type RegistroAsistencia = {
 }
 
 /** Excepción: ese día ese bloque no se dictó. */
-export type Excepcion = { bloque_id: string; fecha: string }
+export type Excepcion = { bloque_id: string; fecha: string; motivo?: string | null }
 
 /**
  * Vino a un grupo que no es el suyo. Se cobra aparte y no consume sesión.
@@ -147,7 +163,8 @@ export type IndiceHistorial = {
   bloquePorId: Map<string, BloqueVigente>
   inscripcionesDe: Map<string, InscripcionVigente[]>
   estadoDe: Map<string, Map<string, 'presente' | 'ausente'>>
-  sinClase: Set<string>
+  /** `bloque_id|fecha` → motivo (o null) de los días marcados sin clase. */
+  sinClase: Map<string, string | null>
   /** Fechas en que cada jugador vino a un grupo que no era el suyo. */
   extrasDe: Map<string, Set<string>>
 }
@@ -179,7 +196,7 @@ export function indexar(datos: DatosHistorial): IndiceHistorial {
     bloquePorId: new Map(datos.bloques.map(b => [b.id, b])),
     inscripcionesDe,
     estadoDe,
-    sinClase: new Set(datos.excepciones.map(e => `${e.bloque_id}|${e.fecha}`)),
+    sinClase: new Map(datos.excepciones.map(e => [`${e.bloque_id}|${e.fecha}`, e.motivo ?? null])),
     extrasDe,
   }
 }
@@ -201,12 +218,23 @@ export function calendarioJugador(
   for (const { fecha, dia } of diasDelRango(desde, hasta)) {
     const nombres: string[] = []
     const ids: string[] = []
+    // Los suyos de ese día que el club marcó sin clase. Si son todos, el día
+    // sale 'suspendido'; si alguno sí se dictó, el día es normal.
+    const suspNombres: string[] = []
+    const suspIds: string[] = []
+    let motivo: string | null = null
     for (const i of mias) {
       if (!vigenteEn(i, fecha)) continue
       const b = bloquePorId.get(i.bloque_id)
       if (!b || b.dia_semana !== dia) continue
       if (!vigenteEn(b, fecha)) continue
-      if (sinClase.has(`${b.id}|${fecha}`)) continue
+      const clave = `${b.id}|${fecha}`
+      if (sinClase.has(clave)) {
+        if (!suspIds.includes(b.id)) suspIds.push(b.id)
+        if (!suspNombres.includes(b.nombre)) suspNombres.push(b.nombre)
+        motivo = motivo ?? sinClase.get(clave) ?? null
+        continue
+      }
       if (ids.includes(b.id)) continue
       ids.push(b.id)
       // Los nombres se deduplican aparte: dos bloques distintos con el mismo
@@ -218,6 +246,14 @@ export function calendarioJugador(
     // Un día que no le tocaba entrenar solo aparece si vino igual, a una clase
     // extra. Sin eso el día quedaba invisible: la clase existía, se cobraba, y
     // en su calendario no había nada.
+    if (nombres.length === 0 && suspIds.length > 0) {
+      // Todo lo suyo de ese día se suspendió. Una falta registrada no cuenta:
+      // no había clase a la que faltar. Un 'presente' sí se respeta, porque es
+      // un hecho —alguien vino igual— y borrarlo sería inventar.
+      const estado: EstadoDia = estadoDe.get(fecha) === 'presente' ? 'presente' : 'suspendido'
+      out.push({ fecha, dia, estado, bloques: suspNombres, bloqueIds: suspIds, extra, motivo })
+      continue
+    }
     if (nombres.length === 0) {
       if (extra) out.push({ fecha, dia, estado: 'extraordinaria', bloques: [], bloqueIds: [], extra: true })
       continue
@@ -236,6 +272,26 @@ export function calendarioJugador(
     out.push({ fecha, dia, estado, bloques: nombres, bloqueIds: ids, extra })
   }
   return out
+}
+
+/**
+ * Saca las faltas de días que el club marcó sin clase.
+ *
+ * Para las pantallas que leen la tabla `asistencia` cruda (el gráfico del club,
+ * la alerta de faltas seguidas) en vez de pasar por `calendarioJugador`. Usa
+ * ese mismo cálculo por debajo, así que la regla es una sola: el día cuenta
+ * como suspendido si todo lo que le tocaba ese día estaba suspendido. Un
+ * 'presente' nunca se saca.
+ */
+export function sinFaltasSuspendidas<T extends { jugador_id: string; fecha: string; estado: string }>(
+  registros: T[],
+  datos: DatosHistorial,
+): T[] {
+  if (datos.excepciones.length === 0) return registros
+  const base = { ...datos, asistencias: [] }
+  const ind = indexar(base)
+  return registros.filter(r => r.estado === 'presente'
+    || calendarioJugador(r.jugador_id, r.fecha, r.fecha, base, ind)[0]?.estado !== 'suspendido')
 }
 
 /**
@@ -267,6 +323,8 @@ export type Indicadores = {
   pendientes: number
   /** Clases a las que vino de más. Se informan, no entran en el porcentaje. */
   extraordinarias: number
+  /** Días que le tocaban pero el club marcó sin clase. Tampoco entran. */
+  suspendidos: number
   /** Sobre los días ya resueltos. null si todavía no hay ninguno. */
   porcentaje: number | null
   rachaPresentes: number
@@ -292,8 +350,9 @@ export type Indicadores = {
  */
 export function indicadores(dias: DiaCalendario[]): Indicadores {
   const extraordinarias = dias.filter(d => d.estado === 'extraordinaria').length
+  const suspendidos = dias.filter(d => d.estado === 'suspendido').length
   const orden = dias
-    .filter(d => d.estado !== 'extraordinaria')
+    .filter(d => !noCuenta(d.estado))
     .sort((a, b) => a.fecha.localeCompare(b.fecha))
 
   const presentes  = orden.filter(d => d.estado === 'presente')
@@ -352,6 +411,7 @@ export function indicadores(dias: DiaCalendario[]): Indicadores {
     ausentes: ausentes.length,
     pendientes: pendientes.length,
     extraordinarias,
+    suspendidos,
     porcentaje: resueltos > 0 ? Math.round((presentes.length / resueltos) * 100) : null,
     rachaPresentes,
     rachaAusentes,

@@ -30,6 +30,9 @@ const COLOR: Record<EstadoDia, { bg: string; fg: string; label: string }> = {
   // Vino a un grupo que no era el suyo. Ni verde ni rojo: no era su obligación,
   // así que no cuenta como asistencia ni como falta. Se cobra aparte.
   extraordinaria: { bg: '#eab308', fg: '#422006', label: 'Clase extra' },
+  // Le tocaba, pero el club marcó el día sin clase (feriado, recinto cerrado).
+  // Morado: no es falta aunque el profe haya pasado "ausente" ese día.
+  suspendido: { bg: '#7c3aed', fg: '#ffffff', label: 'Suspendido' },
 }
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -261,7 +264,7 @@ export default function PanelAsistenciaHistorica({ clubId, puedeMontos = false }
 
       {/* Leyenda */}
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: muted }}>
-        {(['presente', 'ausente', 'pendiente', 'extraordinaria'] as const).map(e => (
+        {(['presente', 'ausente', 'pendiente', 'extraordinaria', 'suspendido'] as const).map(e => (
           <span key={e} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 12, borderRadius: 3, background: COLOR[e].bg, display: 'inline-block' }} />
             {COLOR[e].label}
@@ -290,7 +293,8 @@ export default function PanelAsistenciaHistorica({ clubId, puedeMontos = false }
           {(() => {
             const dia      = porFecha.get(abierto.fecha) ?? null
             const suyas    = extrasDe(abierto.fecha)
-            const programado = !!dia && dia.estado !== 'extraordinaria'
+            const suspendido = dia?.estado === 'suspendido'
+            const programado = !!dia && dia.estado !== 'extraordinaria' && !suspendido
             // Los grupos ya usados ese día no se vuelven a ofrecer: la base
             // rechazaría el duplicado y el profe no sabría por qué.
             const usados    = new Set(suyas.map(e => e.bloque_id).filter(Boolean))
@@ -300,8 +304,19 @@ export default function PanelAsistenciaHistorica({ clubId, puedeMontos = false }
             <div style={{ fontSize: 15, fontWeight: 700, color: text }}>{abierto.fecha}</div>
             <div style={{ fontSize: 12, color: muted, marginTop: 2, marginBottom: 16 }}>
               {diaLabel(abierto.dia)}
-              {programado ? ` · ${dia!.bloques.join(' · ')}` : ' · no le tocaba entrenar'}
+              {programado || suspendido ? ` · ${dia!.bloques.join(' · ')}` : ' · no le tocaba entrenar'}
             </div>
+            {/* Suspendido: no hay asistencia que corregir. Se restaura el día
+                desde Horario, no marcándole algo al jugador. */}
+            {suspendido && (
+              <div style={{ background: '#f5f3ff', border: '1px solid #c4b5fd', borderRadius: 8,
+                padding: '10px 12px', marginBottom: 12, fontSize: 12, color: '#5b21b6' }}>
+                <strong>Día suspendido</strong>{dia!.motivo ? ` — ${dia!.motivo}` : ''}.
+                <div style={{ marginTop: 3, color: muted }}>
+                  No cuenta como falta. Si sí hubo clase, se restaura desde Horario → Día sin clase.
+                </div>
+              </div>
+            )}
             {/* El error va acá adentro y no arriba de la página: con el modal
                 abierto, un mensaje de fondo no se ve y parece que el botón no
                 hiciera nada. */}
@@ -535,7 +550,7 @@ function Mes({ anio, mes, nombre, porFecha, hoy, onDia }: {
           const detalle = c.bloques.length > 0 ? ` · ${c.bloques.join(', ')}` : ''
           return (
             <div key={i} onClick={() => onDia(c.fecha, c.dia)}
-              title={`${c.fecha} · ${col.label}${detalle}${puntoExtra ? ' · + clase extra' : ''}`}
+              title={`${c.fecha} · ${col.label}${c.motivo ? ` (${c.motivo})` : ''}${detalle}${puntoExtra ? ' · + clase extra' : ''}`}
               style={{ position: 'relative', fontSize: 10, fontWeight: 700, textAlign: 'center', padding: '4px 0', borderRadius: 4,
                 background: col.bg, color: col.fg, cursor: 'pointer',
                 outline: esHoy ? '2px solid #0f172a' : 'none', outlineOffset: 1 }}>

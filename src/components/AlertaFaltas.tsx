@@ -31,6 +31,8 @@ import { cachedFetch } from '@/lib/query-cache'
 import { leerRetencionPaginada } from '@/lib/supabase/retencionPaginada'
 import { useEnVivo } from '@/lib/useEnVivo'
 import { sumarDias } from '@/lib/domain/cuposDia'
+import { sinFaltasSuspendidas } from '@/lib/domain/historialAsistencia'
+import { cargarSuspensiones } from '@/lib/supabase/historial'
 import {
   debeAlertarPorFaltas,
   faltasSeguidas,
@@ -84,7 +86,7 @@ export default function AlertaFaltas({
     // corría un día.
     const desde = sumarDias(fechaChile(), -DIAS_DE_HISTORIAL)
 
-    const [cfg, club, res] = await cachedFetch(`alertas-faltas:${clubId}:${ids}:${desde}`, () => Promise.all([
+    const [cfg, club, res, suspensiones] = await cachedFetch(`alertas-faltas:${clubId}:${ids}:${desde}`, () => Promise.all([
       configDelClub(clubId),
       db.from('clubes').select('nombre').eq('id', clubId).single(),
       // A propósito SIN filtrar `estado = 'presente'`. La regla general del
@@ -97,7 +99,10 @@ export default function AlertaFaltas({
         .in('jugador_id', ids.split(','))
         .gte('fecha', desde)
         .order('fecha', { ascending: false }).order('id').range(desdeFila, hastaFila)),
-    ]), 60_000, ['asistencia', 'clubes', 'club_config'])
+      // Los días que el club marcó sin clase: un "ausente" pasado ese día no
+      // es una falta y no puede alargar la racha ni armar el WhatsApp.
+      cargarSuspensiones(clubId, desde, fechaChile(), ids.split(',')),
+    ]), 60_000, ['asistencia', 'clubes', 'club_config', 'bloque_excepciones', 'bloque_jugadores', 'bloques_horario'])
 
     if (res.error) {
       // Sin datos no se inventa una alerta: mejor no mostrar nada que decirle
@@ -107,7 +112,7 @@ export default function AlertaFaltas({
     }
 
     const porJugador: Record<string, Marca[]> = {}
-    for (const r of (res.data ?? []) as any[]) {
+    for (const r of sinFaltasSuspendidas((res.data ?? []) as any[], suspensiones)) {
       porJugador[r.jugador_id] = [...(porJugador[r.jugador_id] ?? []), { fecha: r.fecha, estado: r.estado }]
     }
 
@@ -119,7 +124,7 @@ export default function AlertaFaltas({
   }, [clubId, ids])
 
   useEffect(() => { void cargar() }, [cargar])
-  useEnVivo(['asistencia', 'club_config'], clubId ?? null, () => { void cargar() }, { conClub: ['asistencia', 'club_config'] })
+  useEnVivo(['asistencia', 'club_config', 'bloque_excepciones'], clubId ?? null, () => { void cargar() }, { conClub: ['asistencia', 'club_config'] })
 
   const enRiesgo = useMemo(() => alumnos
     .map(a => ({ ...a, faltas: faltasSeguidas(marcas[a.id] ?? []) }))

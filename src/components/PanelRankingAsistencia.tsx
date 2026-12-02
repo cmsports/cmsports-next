@@ -601,7 +601,11 @@ export default function PanelRankingAsistencia({ clubId }: { clubId: string }) {
                   {DIA_LARGO[d.dia] ?? d.dia}{esHoy ? ' · hoy' : ''}
                 </div>
                 <div style={{ fontSize: 10, color: hint, marginBottom: 6 }}>{fechaCorta(d.fecha)}</div>
-                {vacio ? (
+                {vacio && d.suspendidos > 0 ? (
+                  // El club marcó el día sin clase: se ve, en morado, en vez
+                  // de parecer un día que nunca tuvo clases.
+                  <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 700 }}>Suspendido</div>
+                ) : vacio ? (
                   <div style={{ fontSize: 12, color: hint }}>Sin clases</div>
                 ) : (
                   <>

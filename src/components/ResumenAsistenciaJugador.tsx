@@ -69,6 +69,8 @@ export default function ResumenAsistenciaJugador({ clubId, jugadorId }: { clubId
           ['Asistió',     ind.presentes,   verde],
           ['Faltó',       ind.ausentes,    rojo],
           ['Sin marcar',  ind.pendientes,  azul],
+          // Días que le tocaban pero el club suspendió: no son falta.
+          ...(ind.suspendidos > 0 ? [['Suspendidos', ind.suspendidos, '#7c3aed'] as const] : []),
         ] as const).map(([label, valor, c]) => (
           <div key={label} style={{ background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
             <div style={{ fontSize: 9, color: muted, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.4px' }}>{label}</div>
