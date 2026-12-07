@@ -1099,7 +1099,7 @@ export default function JugadoresPage() {
       {exportModalOpen && esAdmin && (
         <ModalExportarJugadores
           jugadores={filtrados}
-          ctx={{ estadoPago, asistenciaHoy, conDocumento }}
+          ctx={{ estadoPago, asistenciaHoy, conDocumento, licencia: conLicencia ? licencia : null }}
           clubNombre={clubNombre}
           onClose={() => setExportModalOpen(false)}
           onExportado={mostrarToast}
