@@ -15,6 +15,8 @@ export type ContextoExportJugadores = {
   estadoPago: Record<string, string>
   asistenciaHoy: Set<string>
   conDocumento: Set<string>
+  /** Licencia anual del año en cobro. `null` si el club no usa el módulo. */
+  licencia: { anio: number; pagaron: Set<string> } | null
 }
 
 export type CampoJugador = {
@@ -89,6 +91,7 @@ export const CAMPOS_JUGADOR: CampoJugador[] = [
 
   // Federación
   { id: 'federado', etiqueta: 'Federado', grupo: 'federado', porDefecto: false, texto: j => j.federado ? 'Sí' : 'No' },
+  { id: 'licencia', etiqueta: 'Licencia anual', grupo: 'federado', porDefecto: false, texto: (j, ctx) => !ctx.licencia ? '' : ctx.licencia.pagaron.has(j.id) ? `Pagada ${ctx.licencia.anio}` : 'No pagada' },
   { id: 'formulario_federado', etiqueta: 'Formulario federado', grupo: 'federado', porDefecto: false, texto: (j, ctx) => ctx.conDocumento.has(j.id) ? 'Entregado' : 'Pendiente' },
 
   // Contacto de emergencia

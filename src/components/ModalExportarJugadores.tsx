@@ -55,7 +55,7 @@ export default function ModalExportarJugadores({ jugadores, ctx, clubNombre, onC
     if (seleccion.size === 0 || jugadores.length === 0) return
     setExportando(true)
     try {
-      const ids = [...seleccion]
+      const ids = [...seleccion].filter(id => visibles.some(c => c.id === id))
       if (formato === 'excel') await exportarJugadoresExcel(jugadores, ids, ctx)
       else await exportarJugadoresPdf(jugadores, ids, ctx, { clubNombre })
       onExportado(`Exportado a ${formato === 'excel' ? 'Excel' : 'PDF'}: ${jugadores.length} jugadores, ${seleccion.size} campos`)
@@ -69,6 +69,8 @@ export default function ModalExportarJugadores({ jugadores, ctx, clubNombre, onC
   }
 
   const sinNada = jugadores.length === 0
+  // "Licencia" solo existe en los clubes que cobran licencia anual.
+  const visibles = CAMPOS_JUGADOR.filter(c => c.id !== 'licencia' || ctx.licencia)
 
   return (
     <div onClick={e => { if (e.target === e.currentTarget) onClose() }}
@@ -96,7 +98,7 @@ export default function ModalExportarJugadores({ jugadores, ctx, clubNombre, onC
 
         {/* Acciones rápidas */}
         <div style={{ display: 'flex', gap: 14, marginBottom: 12 }}>
-          <button onClick={() => setSeleccion(new Set(CAMPOS_JUGADOR.map(c => c.id)))}
+          <button onClick={() => setSeleccion(new Set(visibles.map(c => c.id)))}
             style={{ background: 'transparent', border: 'none', color: '#4f46e5', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0 }}>
             Marcar todos
           </button>
@@ -112,7 +114,7 @@ export default function ModalExportarJugadores({ jugadores, ctx, clubNombre, onC
 
         {/* Campos agrupados */}
         {GRUPOS_CAMPOS_JUGADOR.map(g => {
-          const campos = CAMPOS_JUGADOR.filter(c => c.grupo === g.id)
+          const campos = visibles.filter(c => c.grupo === g.id)
           return (
             <div key={g.id} style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: hint, textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: 6 }}>
