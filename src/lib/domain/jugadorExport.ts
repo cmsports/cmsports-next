@@ -53,7 +53,7 @@ const fechaLegible = (f: string | null | undefined) =>
   f ? new Date(f + 'T12:00:00').toLocaleDateString('es-CL') : ''
 
 const ESTADO_PAGO_LABEL: Record<string, string> = {
-  pagado: 'Al día', pendiente: 'Pendiente', atrasado: 'Atrasado',
+  pagado: 'Al día', pendiente: 'Pendiente', atrasado: 'Atrasado', exento: 'No vino',
 }
 
 export const CAMPOS_JUGADOR: CampoJugador[] = [
