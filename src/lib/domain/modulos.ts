@@ -139,6 +139,12 @@ export const MODULOS = [
   // El voto es secreto y de a uno por jugador (migración 303). Apagado por
   // defecto: lo pidió Buin y se enciende solo ahí.
   { key: 'votaciones', label: 'Votaciones' },
+  // Los datos para la página web pública del club, la que vive aparte en su
+  // propio dominio: horario vigente (grupos, días, horas, sede y profe a cargo)
+  // y la tienda sin precios. Nada de jugadores. La API (/api/web-publica/
+  // <código>) exige este módulo además del código público del club, así que
+  // apagarlo deja la web con lo último que tenía guardado. Lo pidió Buin.
+  { key: 'web_publica', label: 'Datos para la página web del club' },
   // Tareas NO va acá: es la lista privada de los superadmin
   // (/superadmin/tareas), no una función que un club pueda activar.
 ] as const
@@ -154,7 +160,7 @@ export const MODULOS_KEYS: Modulo[] = MODULOS.map(m => m.key)
 export const MODULOS_HABILITACION_EXPLICITA: readonly Modulo[] = [
   'finanzas_spinhouse', 'retencion_automatica', 'calendario_integrado',
   'ficha_paralimpica', 'exportacion_partidos', 'indicador_bajas_club',
-  'licencia_anual', 'votaciones',
+  'licencia_anual', 'votaciones', 'web_publica',
 ]
 
 // Conserva el fallback previo de los clubes antiguos sin encenderles funciones nuevas.
