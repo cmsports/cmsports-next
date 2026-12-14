@@ -1,7 +1,8 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { soloVigentes } from '@/lib/supabase/vigentes'
 import { fechaChile } from '@/lib/domain/fechaChile'
-import { armarWebPublica } from '@/lib/domain/webPublica'
+import { armarWebPublica, type RankingEntrada } from '@/lib/domain/webPublica'
+import { cargarRankingDelClub } from '@/lib/supabase/rankingClub'
 
 // Los datos de la página web pública del club: la web aparte, en su propio
 // dominio, que muestra el horario y la tienda sin que nadie los copie a mano.
@@ -15,7 +16,8 @@ import { armarWebPublica } from '@/lib/domain/webPublica'
 //
 // Usa el cliente de servicio porque quien pregunta es una página sin sesión.
 // Por eso mismo lo que devuelve es lo mínimo (ver `armarWebPublica`): nada de
-// jugadores, ni precios, ni ids.
+// fichas, precios ni ids. El ranking, con los menores abreviados, va solo si el
+// club además tiene `qr_publico`, o sea, si ya publica esos nombres en el QR.
 //
 // Si una consulta falla responde 500 y no una lista vacía: la web, al ver el
 // error, sigue mostrando lo último que tenía. Una lista vacía la dejaría con
@@ -85,6 +87,23 @@ export async function GET(_req: Request, ctx: { params: Promise<{ codigo: string
     productos = data ?? []
   }
 
+  // Mismo cálculo que /ranking y que el QR, para que no existan dos rankings.
+  let ranking: RankingEntrada | null = null
+  if (modulos.includes('qr_publico')) {
+    const { categorias } = await cargarRankingDelClub(db, club.id)
+    const { data, error } = await db
+      .from('jugadores')
+      .select('id, fecha_nacimiento')
+      .eq('club_id', club.id)
+    // Sin las fechas no se sabe quién es menor: mejor no publicar nada.
+    if (error) return fallo('el ranking')
+    ranking = {
+      categorias,
+      nacimientos: new Map((data as { id: string; fecha_nacimiento: string | null }[]).map(j => [j.id, j.fecha_nacimiento])),
+      hoy: fechaChile(),
+    }
+  }
+
   const respuesta = armarWebPublica({
     club: club.nombre,
     generado: new Date().toISOString(),
@@ -93,6 +112,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ codigo: string
     relaciones: relaciones as any,
     profes: profes ?? [],
     productos,
+    ranking,
   })
 
   return Response.json(respuesta, {

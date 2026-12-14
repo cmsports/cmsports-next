@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { armarWebPublica } from './webPublica'
+import { armarWebPublica, nombrePublico } from './webPublica'
 
 const base = {
   club: 'Asociación TDM Buin y Paine',
@@ -85,5 +85,53 @@ describe('armarWebPublica', () => {
       relaciones: [], productos: null,
     })
     expect(r.bloques).toEqual([])
+  })
+})
+
+describe('nombres en el ranking público', () => {
+  const hoy = '2026-12-14'
+
+  it('el adulto sale completo y emparejado', () => {
+    expect(nombrePublico('JORGE GONZALEZ NUÑEZ', '1980-05-02', hoy)).toBe('Jorge Gonzalez Nuñez')
+  })
+
+  it('el menor sale con nombre e inicial del apellido', () => {
+    expect(nombrePublico('MARTINA ROJAS SOTO', '2014-03-01', hoy)).toBe('Martina R.')
+    expect(nombrePublico('juan pablo pérez soto', '2012-03-01', hoy)).toBe('Juan P.')
+    expect(nombrePublico('Benja Toro', '2015-01-01', hoy)).toBe('Benja T.')
+  })
+
+  it('el día del cumpleaños 18 ya es adulto; el día antes, no', () => {
+    expect(nombrePublico('Ana Díaz Mora', '2008-12-14', hoy)).toBe('Ana Díaz Mora')
+    expect(nombrePublico('Ana Díaz Mora', '2008-12-15', hoy)).toBe('Ana D.')
+  })
+
+  it('sin fecha de nacimiento se trata como menor', () => {
+    expect(nombrePublico('Pedro Soto Vera', null, hoy)).toBe('Pedro S.')
+    expect(nombrePublico('Pedro Soto Vera', undefined, hoy)).toBe('Pedro S.')
+  })
+
+  it('el ranking sale sin ids y se salta las categorías vacías', () => {
+    const r = armarWebPublica({
+      ...base, bloques: [], relaciones: [], productos: null,
+      ranking: {
+        hoy,
+        nacimientos: new Map([['j1', '1990-01-01']]),
+        categorias: [
+          { categoria: 'TC', genero: null, filas: [
+            { jugadorId: 'j1', nombre: 'Luis Muñoz Rey', rank: 1, pts: 500, victorias: 5, derrotas: 1 },
+            { jugadorId: 'j2', nombre: 'Sofía Lagos Paz', rank: 2, pts: 400, victorias: 4, derrotas: 2 },
+          ] },
+          { categoria: 'Infantil', genero: 'damas', filas: [] },
+        ],
+      },
+    })
+    expect(r.ranking?.categorias.map(c => c.categoria)).toEqual(['TC'])
+    expect(r.ranking?.categorias[0].filas.map(f => f.nombre)).toEqual(['Luis Muñoz Rey', 'Sofía L.'])
+    expect(JSON.stringify(r)).not.toMatch(/j1|j2|jugadorId|1990/)
+  })
+
+  it('sin ranking publicado, va null', () => {
+    expect(armarWebPublica({ ...base, bloques: [], relaciones: [], productos: null }).ranking).toBeNull()
   })
 })
